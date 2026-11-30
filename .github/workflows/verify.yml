@@ -1,0 +1,81 @@
+name: Verify and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test and launch the macOS app
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      MARGIN_BROWSER_CHANNEL: chromium
+      MARGIN_CODEX_BIN: /usr/bin/false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan the checked-out source for secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          temp=$(mktemp -d)
+          gh release download v8.30.1 -R gitleaks/gitleaks -D "$temp" -p gitleaks_8.30.1_darwin_arm64.tar.gz
+          (cd "$temp" && echo 'b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5  gitleaks_8.30.1_darwin_arm64.tar.gz' | shasum -a 256 -c - && tar -xzf gitleaks_8.30.1_darwin_arm64.tar.gz gitleaks)
+          mkdir "$temp/source"
+          git archive HEAD | tar -x -C "$temp/source"
+          "$temp/gitleaks" dir "$temp/source" --redact=100 --no-banner
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: Verify release tag and reviewed source
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+          git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+      - run: npm ci
+      - run: npx --no-install playwright install chromium
+      - run: npm run verify:mac
+      - name: Verify source archive and checksum
+        working-directory: out/releases
+        run: |
+          shasum -a 256 -c *.sha256
+          unzip -tq *.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-source
+          path: out/releases/Margin-Studio-*-source.zip*
+          if-no-files-found: error
+
+  release:
+    name: Publish tested source
+    needs: verify
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Publish verified artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name verified-source --dir release
+          (cd release && sha256sum -c *.sha256)
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes
+          else
+            echo "Release already exists. Published assets are immutable in this workflow."
+            gh release download "$GITHUB_REF_NAME" --dir published
+            (cd published && sha256sum -c ../release/*.sha256)
+          fi

@@ -1,0 +1,79 @@
+name: Sign macOS release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published version tag
+        required: true
+        type: string
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: macos-signing
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select a previously released revision from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release view "$TAG" >/dev/null
+          git merge-base --is-ancestor "refs/tags/$TAG" "refs/remotes/origin/$DEFAULT_BRANCH"
+          git checkout --detach "refs/tags/$TAG"
+          test "$TAG" = "v$(node -p "require('./package.json').version")"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - run: npm ci
+      - name: Sign and notarize on the disposable runner
+        env:
+          MARGIN_SIGN_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
+          CERT_P12: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          MARGIN_NOTARY_PROFILE: margin-release
+        run: |
+          set -euo pipefail
+          umask 077
+          temp=$(mktemp -d)
+          keychain="$temp/signing.keychain-db"
+          previous=$(security default-keychain -d user | tr -d '" ')
+          cleanup() {
+            security default-keychain -d user -s "$previous"
+            security delete-keychain "$keychain" || true
+            rm -f "$temp/cert.p12" "$temp/key.p8"
+          }
+          trap cleanup EXIT
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$previous"
+          security default-keychain -d user -s "$keychain"
+          printf '%s' "$CERT_P12" | base64 -D > "$temp/cert.p12"
+          printf '%s' "$NOTARY_KEY" | base64 -D > "$temp/key.p8"
+          security import "$temp/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          xcrun notarytool store-credentials "$MARGIN_NOTARY_PROFILE" --key "$temp/key.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
+          unset CERT_P12 CERT_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER
+          npm run release:team
+      - name: Attach verified installer to the existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" out/releases/*.dmg out/releases/*.dmg.sha256
