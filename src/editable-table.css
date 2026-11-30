@@ -1,0 +1,49 @@
+.prose-block[data-block='table']:has(.live-table) {
+  overflow-x: auto;
+}
+.markdown table.live-table {
+  display: table;
+  border-collapse: collapse;
+}
+.live-table tr {
+  display: contents;
+}
+.live-table .table-row {
+  display: table-row;
+}
+/* CodeMirror's hidden pipe widgets must not create anonymous table cells. */
+.live-table .table-row > :is(.cm-widgetBuffer, span[contenteditable='false']:empty, br) {
+  display: none;
+}
+.live-table .table-separator {
+  display: none;
+}
+/* The CodeMirror selection layer paints beneath these editable rows. */
+.live-table tbody tr:nth-child(even) > .table-row {
+  background-color: rgb(0 0 0 / 2.75%);
+}
+.live-table th {
+  background-color: rgb(0 35 80 / 4.5%);
+}
+.live-table :is(th, td) {
+  white-space: pre-wrap;
+  vertical-align: top;
+}
+.live-table .align-left {
+  text-align: left;
+}
+.live-table .align-center {
+  text-align: center;
+}
+.live-table .align-right {
+  text-align: right;
+}
+.missing-cell-input {
+  width: 100%;
+  min-width: 1ch;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  outline-offset: 1px;
+}

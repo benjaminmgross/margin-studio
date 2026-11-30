@@ -1,0 +1,72 @@
+.notebook-open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0 6px;
+}
+.notebook-open button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  gap: 4px;
+  padding: 5px 3px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: #344457;
+  font: 500 var(--meta)/1.4 var(--sans);
+  white-space: nowrap;
+}
+.notebook-open button:hover,
+.picker-list button:hover {
+  background: #f0f3f6;
+}
+.picker-location {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 10px 0 4px;
+  color: var(--muted);
+  font-size: var(--meta);
+}
+.picker-location span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.picker-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: min(260px, 32dvh);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px;
+}
+.picker-list button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  width: 100%;
+  border-radius: 3px;
+  padding: 4px 6px;
+  text-align: left;
+  color: #344457;
+  font-size: var(--body);
+}
+.picker-list button[aria-pressed='true'] {
+  background: #e5edf6;
+  color: #173757;
+}
+.picker-list button span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.picker-list button svg {
+  flex: none;
+}
+.picker-list small {
+  display: block;
+  padding: 8px;
+  color: var(--muted);
+}

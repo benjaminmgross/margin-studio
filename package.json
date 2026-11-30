@@ -1,0 +1,54 @@
+{
+  "name": "margin-studio",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "vite build",
+    "start": "node server/http.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "playwright test",
+    "package:mac": "npm run build && node scripts/icon.mjs && install-electron && node scripts/notices.mjs && electron-forge package --platform=darwin",
+    "install:mac": "npm run package:mac && npm run install:built",
+    "install:built": "node scripts/install.mjs",
+    "release:source": "node scripts/release.mjs",
+    "release:team": "node scripts/release.mjs --team",
+    "verify:mac": "npm test && npm run package:mac && npm run test:browser && node test/desktop-smoke.mjs && npm run release:source"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@fontsource/dm-sans": "^5.3.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "dompurify": "^3.5.0",
+    "lucide-react": "^1.84.0",
+    "marked": "^18.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "8.0.1",
+    "@electron/notarize": "3.1.2",
+    "@electron/osx-sign": "2.7.2",
+    "@playwright/test": "^1.65.1",
+    "electron": "45.5.0",
+    "vite": "^8.4.0"
+  },
+  "productName": "Margin Studio",
+  "description": "Local Markdown research workspace with inline Codex collaboration",
+  "author": "Benjamin Gross and the Margin Studio contributors",
+  "main": "desktop/main.mjs",
+  "config": {
+    "forge": "./forge.config.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/benjaminmgross/margin-studio.git"
+  }
+}
