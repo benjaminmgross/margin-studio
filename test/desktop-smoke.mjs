@@ -57,7 +57,9 @@ async function launch() {
   const page = await desktop.firstWindow({ timeout: 30000 });
   page.on('pageerror', (err) => errors.push(err.message));
   page.setDefaultTimeout(12000);
-  await expect(page.getByLabel('Markdown editor', { exact: true })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('complementary', { name: 'Document navigation' })).toBeVisible({
+    timeout: 30000,
+  });
   assert.equal(new URL(page.url()).port, env.MARGIN_PORT, 'app connected to the wrong service');
   return page;
 }
@@ -166,9 +168,23 @@ try {
     await expect(trace).toContainText('Edit applied');
     await expect(trace).toContainText(/completed/i);
   }
+  const navigator = () => page.getByRole('complementary', { name: 'Document navigation' });
+  await navigator().getByRole('button', { name: 'Close Desktop observations.md' }).click();
+  await expect(page.getByRole('heading', { name: 'Open a Markdown note' })).toBeVisible();
+  await quit();
+  page = await launch();
+  await navigator().getByRole('button', { name: 'Recent files', exact: true }).click();
+  await navigator().getByRole('button', { name: 'Reopen Desktop observations.md' }).click();
+  await expect(title(page)).toBeVisible();
+  await expect(page.getByLabel('Markdown editor', { exact: true })).toContainText(
+    'Final draft before quit.',
+  );
+  dialog = await contextDialog(page);
+  await expect(dialog.locator('.context-item small')).toHaveText([wiki]);
+  await dialog.getByRole('button', { name: 'Close dialog' }).click();
   assert.deepEqual(errors, [], 'unexpected renderer errors');
   console.log(
-    'Passed packaged launch, open-file, folder context, quit-time save, and relaunch.' +
+    'Passed packaged launch, open-file, folder context, quit-time save, and recent-file context restoration after relaunch.' +
       (live
         ? ' Passed signed-in suggestion, acceptance, and recovered Codex turn trace.'
         : ' Tested offline editing.'),

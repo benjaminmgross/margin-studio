@@ -6,6 +6,7 @@ import {
   WidgetType,
   keymap,
   drawSelection,
+  placeholder,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
@@ -96,6 +97,10 @@ function renderInto(el, md, html, openLink, sourceFile) {
     a.rel = 'noopener noreferrer';
   }
 }
+export function renderCommentInto(element, text, link, file) {
+  renderInto(element, text, marked.parse(text, { breaks: true }), link, file);
+}
+
 const changes = StateEffect.define(),
   edits = StateEffect.define();
 class Inline extends WidgetType {
@@ -103,13 +108,6 @@ class Inline extends WidgetType {
     super();
     this.raw = raw;
     this.html = token ? marked.Parser.parseInline([token]) : raw;
-    if (token) this.label = token.text;
-    else if (raw === '<br>') this.label = '\n';
-    else {
-      const entity = document.createElement('textarea');
-      entity.innerHTML = raw;
-      this.label = entity.value;
-    }
     this.callbacks = callbacks;
   }
   eq(other) {
@@ -205,8 +203,8 @@ class Annotation extends WidgetType {
     head.append(label);
     node.append(head);
     const prompt = document.createElement('div');
-    prompt.className = 'annotation-request';
-    prompt.textContent = '@ ' + run.instruction;
+    prompt.className = 'annotation-request comment-markdown';
+    renderCommentInto(prompt, run.instruction, callbacks.link, callbacks.file);
     node.append(prompt);
     if (run.error) {
       const p = document.createElement('p');
@@ -265,6 +263,7 @@ function manuscript(state, callbacks, previousTrees) {
       previousTrees,
       trees,
       (raw, token) => new Inline(raw, token, callbacks),
+      Boolean(callbacks.link),
     );
     if (result) {
       for (const range of result.ranges) ranges.push(range);
@@ -335,7 +334,48 @@ function placement(state, layout, focused, runs, callbacks) {
   }
   return Decoration.set(ranges, true);
 }
-export function createEditor(parent, text, callbacks) {
+// The manuscript range stays exact. Only the quote gets the surrounding Markdown
+// delimiters when its first or last character falls inside a formatted span.
+function quoteEdge(layout, position, opening) {
+  const block = layout.blocks.find(({ start, end }) => start < position && position < end);
+  if (!block) return '';
+  const offset = position - block.start;
+  let node = layout.trees.get(block.raw)?.resolveInner(offset, opening ? 1 : -1);
+  let edge = '';
+  for (; node; node = node.parent) {
+    if (offset <= node.from || offset >= node.to) continue;
+    const first = node.firstChild,
+      last = node.lastChild;
+    if (!first || !last) continue;
+    let left = first.to,
+      right = last.from;
+    if (node.name === 'Link') {
+      right = node.getChildren('LinkMark')[1]?.from ?? right;
+    } else if (node.name === 'FencedCode') {
+      const content = node.getChild('CodeText');
+      if (!content) continue;
+      left = content.from;
+      right = content.to;
+    } else if (opening && ['ListMark', 'HeaderMark', 'QuoteMark'].includes(first.name)) {
+      edge = block.raw.slice(first.from, first.to) + ' ' + edge;
+      continue;
+    } else if (!['StrongEmphasis', 'Emphasis', 'InlineCode', 'Strikethrough'].includes(node.name)) {
+      continue;
+    }
+    if (offset < left || offset > right) continue;
+    edge = opening
+      ? block.raw.slice(node.from, left) + edge
+      : edge + block.raw.slice(right, node.to);
+  }
+  return edge;
+}
+
+export function createEditor(
+  parent,
+  text,
+  callbacks,
+  { label = 'Markdown editor', hint = '' } = {},
+) {
   const pin = StateEffect.define();
   const passageMark = Decoration.mark({ tagName: 'mark', class: 'cm-ask-passage' });
   const passage = StateField.define({
@@ -394,6 +434,7 @@ export function createEditor(parent, text, callbacks) {
     ],
   });
   const ask = (view) => {
+    if (!callbacks.ask) return false;
     const { from, to } = view.state.selection.main;
     callbacks.ask(from, to);
     return true;
@@ -410,10 +451,11 @@ export function createEditor(parent, text, callbacks) {
         markdown(),
         EditorView.lineWrapping,
         drawSelection(),
-        EditorView.contentAttributes.of({ 'aria-label': 'Markdown editor', spellcheck: 'true' }),
+        EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'true' }),
+        hint ? placeholder(hint) : [],
         Prec.high(
           EditorView.inputHandler.of((v, from, to, input) => {
-            if (input !== '@') return false;
+            if (!callbacks.ask || input !== '@') return false;
             callbacks.ask(from, to);
             return true;
           }),
@@ -434,12 +476,14 @@ export function createEditor(parent, text, callbacks) {
         ]),
         EditorView.domEventHandlers({
           beforeinput: (e, v) => {
-            if (e.inputType !== 'insertText' || e.data !== '@' || e.isComposing) return false;
+            if (!callbacks.ask || e.inputType !== 'insertText' || e.data !== '@' || e.isComposing)
+              return false;
             e.preventDefault();
             return ask(v);
           },
           keydown: (e, v) => {
-            if (e.key !== '@' || e.isComposing || e.metaKey || e.ctrlKey) return false;
+            if (!callbacks.ask || e.key !== '@' || e.isComposing || e.metaKey || e.ctrlKey)
+              return false;
             e.preventDefault();
             return ask(v);
           },
@@ -476,21 +520,9 @@ export function createEditor(parent, text, callbacks) {
     },
     selection: () => view.state.selection.main,
     pin: (span) => view.dispatch({ effects: pin.of(span) }),
-    excerpt: ({ from, to }) => {
-      const { doc } = view.state;
-      const ranges = view.state.field(field).layout.atomic.iter(from);
-      let position = from,
-        visible = '';
-      while (ranges.value && ranges.from < to) {
-        if (ranges.to > position) {
-          visible += doc.sliceString(position, Math.max(position, ranges.from));
-          const widget = ranges.value.spec.widget;
-          if (widget) visible += widget.label ?? widget.raw ?? '';
-          position = Math.min(to, ranges.to);
-        }
-        ranges.next();
-      }
-      return visible + doc.sliceString(position, to);
+    excerpt: ({ from, to, text }) => {
+      const { layout } = view.state.field(field);
+      return text && quoteEdge(layout, from, true) + text + quoteEdge(layout, to, false);
     },
     annotations: (runs) => view.dispatch({ effects: changes.of(runs) }),
     change: (change) => view.dispatch({ changes: change }),

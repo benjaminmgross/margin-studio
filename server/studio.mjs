@@ -2,11 +2,12 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { makeAnchor, editFor } from '../src/anchor.mjs';
 import { provisionalTitle } from './activity-title.mjs';
-import { problem } from './workspace.mjs';
+import { problem, recentFileLimit } from './workspace.mjs';
 import { describeTurn, editFromHistory, readTurn as readCodexTurn } from './session.mjs';
 import { RunJournal, validId } from './traces.mjs';
 
 const textHash = (text) => createHash('sha256').update(text).digest('hex');
+const closedNoteReason = 'The note was closed. Review this edit before applying it.';
 
 export class Studio {
   constructor(workspace, runSession, accountStatus, readTurn = readCodexTurn) {
@@ -30,6 +31,7 @@ export class Studio {
           'This edit predates the activity journal. Review the passage before applying it.';
       }
       if (run.lastTrace) this.journal.read(run);
+      this.holdClosedEdit(run);
       if (run.state === 'applying' && run.pendingEdit) this.finishInterruptedApply(run);
       if (['running', 'queued'].includes(run.state)) {
         run.state = 'failed';
@@ -156,16 +158,83 @@ export class Studio {
     return this.auth;
   }
   state() {
-    const { runs, active, roots, files } = this.ws.data;
-    return { runs, active, roots, files, auth: this.auth };
+    const { runs, active, roots, files, recentFiles } = this.ws.data;
+    return { runs, active, roots, files, recentFiles, auth: this.auth };
   }
-  open(file, { selected = false } = {}) {
-    const note = this.ws.note(file, { selected });
-    if (selected && !this.ws.inOpenFolder(note.file) && !this.ws.data.files.includes(note.file))
-      this.ws.data.files.push(note.file);
-    this.ws.data.active = note.file;
-    this.ws.persist();
+  open(file, { selected = false, canonical = false } = {}) {
+    const note = this.ws.note(file, { selected, canonical });
+    const data = this.ws.data;
+    const addFile = selected && !this.ws.inOpenFolder(note.file) && !data.files.includes(note.file);
+    const recentFiles = [note.file, ...data.recentFiles.filter((p) => p !== note.file)];
+    this.ws.persist({
+      ...data,
+      files: addFile ? [...data.files, note.file] : data.files,
+      active: note.file,
+      recentFiles: recentFiles.slice(0, recentFileLimit),
+    });
     return note;
+  }
+  reopenRecent(file) {
+    if (!this.ws.data.recentFiles.includes(file))
+      throw problem('This file is no longer in Recent files. Choose Open file to locate it.', 404);
+    return this.openRecordedFile(file);
+  }
+  reopenRun(id) {
+    const run = this.ws.data.runs.find((item) => item.id === id);
+    if (!run) throw problem('Unknown request.', 404);
+    return this.openRecordedFile(run.file);
+  }
+  openRecordedFile(file) {
+    try {
+      return this.open(file, { selected: true, canonical: true });
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+        throw problem('This file is unavailable. Choose Open file if it has moved.', 404);
+      throw error;
+    }
+  }
+  holdClosedEdit(run) {
+    if (run.state !== 'direct' || !run.reviewAfterClose) return;
+    run.state = 'suggestion';
+    run.reason = closedNoteReason;
+    this.journal.record(run, 'suggestion-ready');
+  }
+  closeFile(file) {
+    const data = this.ws.data;
+    if (typeof file !== 'string') throw problem('Choose an open file.');
+    // Another window can still show a folder note after it drops out of Recent files.
+    if (file !== data.active && !data.files.includes(file) && !data.recentFiles.includes(file))
+      this.ws.file(file, { canonical: true });
+    const files = data.files.filter((p) => p !== file);
+    let active = data.active;
+    if (file === active) {
+      active = null;
+      for (const candidate of new Set([...data.recentFiles, ...files])) {
+        if (!files.includes(candidate)) continue;
+        try {
+          active = this.ws.note(candidate, { canonical: true }).file;
+          break;
+        } catch {
+          // An unavailable open file can still be closed from the notebook.
+        }
+      }
+    }
+    const recentFiles = data.recentFiles.includes(file)
+      ? data.recentFiles
+      : [file, ...data.recentFiles].slice(0, recentFileLimit);
+    const pending = data.runs.filter(
+      (run) => run.file === file && ['queued', 'running', 'direct'].includes(run.state),
+    );
+    const newlyClosed = pending.filter((run) => !run.reviewAfterClose);
+    for (const run of newlyClosed) run.reviewAfterClose = true;
+    try {
+      this.ws.persist({ ...data, files, active, recentFiles });
+    } catch (error) {
+      for (const run of newlyClosed) delete run.reviewAfterClose;
+      throw error;
+    }
+    for (const run of pending) this.holdClosedEdit(run);
+    return { active };
   }
   ask({ file, version, instruction, from, to }) {
     const note = this.ws.note(file);
@@ -286,6 +355,9 @@ export class Studio {
       if (!currentScope()) {
         run.state = 'suggestion';
         run.reason = 'The attached folders changed while the agent was working.';
+      } else if (run.reviewAfterClose && run.state === 'direct') {
+        run.state = 'suggestion';
+        run.reason = closedNoteReason;
       }
     } catch (error) {
       run.state = 'failed';
@@ -308,6 +380,11 @@ export class Studio {
     if (action === 'forget') return this.forget(run);
     if (!['suggestion', 'direct'].includes(run.state))
       throw problem('This request has already been handled.', 409);
+    // A renderer can finish polling a direct result just before another window closes its note.
+    if (action === 'auto' && run.reviewAfterClose) {
+      this.holdClosedEdit(run);
+      return { state: run.state };
+    }
     if (action === 'dismiss') {
       run.state = 'dismissed';
       this.journal.record(run, 'dismissed');

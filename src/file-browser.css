@@ -70,3 +70,69 @@
   padding: 8px;
   color: var(--muted);
 }
+
+.tree-branch {
+  position: relative;
+}
+.tree-branch:has(> .tree-close) > .tree-row {
+  padding-right: 31px;
+}
+.tree-close {
+  position: absolute;
+  inset: 3px 2px auto auto;
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.tree-close:hover,
+.tree-close:focus-visible {
+  background: #dce3eb;
+  color: var(--ink);
+}
+.recent-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recent-files button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  padding: 7px;
+  border-radius: 5px;
+  text-align: left;
+  color: #34404e;
+}
+.recent-files button:hover,
+.recent-files button:focus-visible {
+  background: #edf1f4;
+}
+.recent-files svg {
+  flex: none;
+  color: var(--muted);
+}
+.recent-files span {
+  min-width: 0;
+}
+.recent-files strong,
+.recent-files small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-files strong {
+  font-size: var(--body);
+  font-weight: 500;
+}
+.recent-files small {
+  direction: rtl;
+  text-align: left;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--meta);
+}

@@ -22,16 +22,19 @@ import '@fontsource/ibm-plex-mono/latin-400.css';
 import { createEditor, parseBlocks } from './editor.js';
 import { makeAnchor, locateAnchor, editFor } from './anchor.mjs';
 import { ActivityRail, DrawerSection, Navigator } from './Panes.jsx';
+import { CommentMarkdown, InstructionEditor } from './AgentComment.jsx';
 import { PathPicker } from './PathPicker.jsx';
 import { ContextWorkspaces } from './ContextWorkspaces.jsx';
 import { BrowserDrafts } from './BrowserDrafts.jsx';
 import { api, base } from './api.js';
 import './style.css';
+import './comment-markdown.css';
 
 const blank = {
   runs: [],
   roots: [],
   files: [],
+  recentFiles: [],
   active: null,
   auth: { connected: false, label: 'Checking session' },
 };
@@ -140,24 +143,80 @@ function App() {
       setMessage('A recovered draft and the file on disk both changed. Your draft is open.');
     else if (text !== saved) dirty(live.current, text);
   }
-  function open(file, jump = null, selected = false) {
+  function open(file, jump = null, route = 'open', payload = { file }) {
     return queued(async () => {
-      await flush();
       if (live.current?.file === file) {
+        // Another window can close this note while this editor still holds a draft.
+        // An explicit reopen restores its grant before attempting the versioned save.
+        if (route !== 'open') {
+          const reopened = await api(route, payload);
+          if (reopened.file !== file)
+            throw Error(
+              'The selected path now points to a different file. Your draft is preserved.',
+            );
+          const current = live.current;
+          current.contexts = reopened.contexts;
+          // A clean editor can follow the disk version; a draft must retain
+          // its original version so flush can detect a concurrent edit.
+          if (current.text === current.saved) {
+            current.version = reopened.version;
+            current.draftVersion = reopened.version;
+            current.saved = reopened.text;
+            current.conflict = false;
+            if (current.text !== reopened.text) {
+              editor.current?.change({ from: 0, to: current.text.length, insert: reopened.text });
+              current.text = reopened.text;
+            }
+            preserve(current);
+            setSaveState('Saved');
+          }
+          setNote({ ...current });
+          await refresh();
+        }
+        await flush();
         if (jump) editor.current?.jump(locateAnchor(live.current.text, jump)?.from ?? 0);
-        if (selected) setDialog(null);
+        if (route === 'open-file') setDialog(null);
         setPanel('');
         return;
       }
-      const n = await api(selected ? 'open-file' : 'open', { file });
+      await flush();
+      const n = await api(route, payload);
       while (live.current && live.current.text !== live.current.saved) await flush();
       pendingJump.current = jump;
       load(n);
-      if (selected) await refresh();
+      await refresh();
     }).catch((error) => {
-      if (selected) throw error;
+      if (route === 'open-file') throw error;
       report(error);
     });
+  }
+  function closeFile(file) {
+    return queued(async () => {
+      const closingCurrent = live.current?.file === file;
+      const surface = closingCurrent ? mount.current : null;
+      if (surface) surface.inert = true;
+      try {
+        if (closingCurrent) await flush();
+        const { active } = await api('close-file', { file });
+        if (closingCurrent) {
+          clearTimeout(timer.current);
+          live.current = null;
+          pendingJump.current = null;
+          setNote(null);
+          setPosition(0);
+          setAsk(null);
+          setDialog(null);
+        }
+        await refresh();
+        if (closingCurrent && active) load(await api('open', { file: active }));
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body)
+            document.querySelector('#pane-nav button[aria-label="Recent files"]')?.focus();
+        });
+      } finally {
+        if (surface) surface.inert = false;
+      }
+    }).catch(report);
   }
   function compose(from, to) {
     const n = live.current;
@@ -170,10 +229,10 @@ function App() {
     setAsk({ file: n.file, anchor, quote: editor.current.excerpt(anchor), coords });
     setInstruction('');
   }
-  async function send() {
-    if (!instruction.trim() || !ask) return;
+  async function send(value = instruction) {
+    if (!value.trim() || !ask) return;
     const pending = ask,
-      request = instruction.trim();
+      request = value.trim();
     setAsk(null);
     setInstruction('');
     editor.current?.focus();
@@ -312,7 +371,7 @@ function App() {
     window.marginEditor = {
       openFile: async (file) => {
         await ready;
-        return open(file, null, true);
+        return open(file, null, 'open-file');
       },
       choose: (type) => showDialog(type),
       flush: () =>
@@ -472,7 +531,7 @@ function App() {
   }
   const folders = (paths) => changeContexts('contexts', { paths });
   async function choosePath(input) {
-    if (dialog.type === 'file') return open(input, null, true);
+    if (dialog.type === 'file') return open(input, null, 'open-file');
     if (dialog.type === 'contexts') return folders([...live.current.contexts, input]);
     const added = await api('root', { path: input });
     await refresh();
@@ -546,17 +605,20 @@ function App() {
       <ActivityRail
         runs={model.runs}
         auth={model.auth}
-        goto={(r) => open(r.file, r.anchor)}
+        goto={(r) => open(r.file, r.anchor, 'reopen-run', { id: r.id })}
         check={() => api('account', {}).then(refresh).catch(report)}
         close={() => setPanel('')}
       />
       <Navigator
         roots={model.roots}
         files={model.files || []}
+        recentFiles={model.recentFiles || []}
         active={note?.file}
         headings={headings}
         position={position}
         open={open}
+        closeFile={closeFile}
+        reopen={(file) => open(file, null, 'reopen-recent')}
         jump={(p) => {
           editor.current?.jump(p);
           setPanel('');
@@ -664,57 +726,53 @@ function App() {
       )}
       {ask && (
         <div
-          className="composer"
-          role="dialog"
-          aria-label="Ask about this passage"
+          className="composer-anchor"
           style={{
-            left: Math.min(
-              Math.max(12, ask.coords?.left || window.innerWidth * 0.5),
-              Math.max(12, window.innerWidth - 398),
-            ),
-            top: Math.max(16, Math.min((ask.coords?.bottom || 150) + 8, window.innerHeight - 237)),
+            '--ask-left': (ask.coords?.left ?? window.innerWidth / 2) + 'px',
+            '--ask-top': (ask.coords?.bottom ?? 150) + 'px',
           }}
         >
-          <div className="composer-title">
-            <AtSign size={16} />
-            <strong>Ask about this passage</strong>
-            <button
-              className="icon"
-              aria-label="Close inline request"
-              onClick={() => {
+          <div className="composer" role="dialog" aria-label="Ask about this passage">
+            <div className="composer-title">
+              <AtSign size={16} />
+              <strong>Ask about this passage</strong>
+              <button
+                className="icon"
+                aria-label="Close inline request"
+                onClick={() => {
+                  setAsk(null);
+                  editor.current?.focus();
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <CommentMarkdown
+              as="blockquote"
+              className="comment-quote"
+              label="Selected passage"
+              text={ask.quote || 'At the cursor'}
+              file={ask.file}
+            />
+            <InstructionEditor
+              ask={ask}
+              value={instruction}
+              onChange={setInstruction}
+              inputRef={askInput}
+              onSend={send}
+              onClose={() => {
                 setAsk(null);
                 editor.current?.focus();
               }}
-            >
-              <X size={15} />
-            </button>
-          </div>
-          <blockquote>{ask.quote || 'At the cursor'}</blockquote>
-          <textarea
-            ref={askInput}
-            aria-label="Inline instruction"
-            value={instruction}
-            onChange={(e) => setInstruction(e.target.value)}
-            placeholder="What would you like to investigate?"
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                setAsk(null);
-                editor.current?.focus();
-              }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-          />
-          <div className="composer-foot">
-            <small>
-              {note.contexts.length} context {note.contexts.length === 1 ? 'folder' : 'folders'}
-            </small>
-            <button disabled={!instruction.trim()} onClick={send}>
-              Send <ArrowUp size={14} />
-            </button>
+            />
+            <div className="composer-foot">
+              <small>
+                {note.contexts.length} context {note.contexts.length === 1 ? 'folder' : 'folders'}
+              </small>
+              <button disabled={!instruction.trim()} onClick={() => send()}>
+                Send <ArrowUp size={14} />
+              </button>
+            </div>
           </div>
         </div>
       )}

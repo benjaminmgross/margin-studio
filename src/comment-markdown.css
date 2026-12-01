@@ -1,0 +1,150 @@
+/* The spacer yields to the content at the bottom of the window, including
+   when a multiline instruction grows or the window is resized. */
+.composer-anchor {
+  --composer-width: min(416px, calc(100vw - 24px));
+  position: fixed;
+  inset-block: 12px;
+  left: clamp(12px, var(--ask-left), calc(100vw - var(--composer-width) - 12px));
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  width: var(--composer-width);
+  pointer-events: none;
+}
+.composer-anchor::before {
+  content: '';
+  flex: 0 1 max(0px, calc(var(--ask-top) - 4px));
+}
+.composer-anchor .composer {
+  position: relative;
+  flex: none;
+  width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  pointer-events: auto;
+}
+.comment-markdown,
+.comment-input .cm-editor,
+.comment-input .markdown {
+  font: 400 var(--body)/1.55 var(--sans);
+  overflow-wrap: anywhere;
+}
+.comment-markdown {
+  white-space: normal;
+}
+.composer .comment-quote {
+  max-height: min(112px, 16dvh);
+  overflow: auto;
+  margin: 10px 0 12px;
+  padding: 2px 8px;
+  font: 400 var(--meta)/1.55 var(--sans);
+}
+.composer :is(.comment-quote, .comment-input) blockquote {
+  max-height: none;
+  overflow: visible;
+}
+.comment-input {
+  padding: 8px 10px;
+  border: 1px solid #cbd3db;
+  border-radius: 7px;
+}
+.comment-input:focus-within {
+  outline: 2px solid #387abb;
+  outline-offset: 1px;
+}
+.comment-input .cm-scroller {
+  max-height: min(200px, 29dvh);
+  min-height: 66px;
+  overflow: auto !important;
+}
+.comment-input .cm-content {
+  min-height: 66px;
+}
+.comment-input .cm-placeholder {
+  color: var(--muted);
+}
+.comment-markdown :is(p, ul, ol, pre, blockquote) {
+  margin: 0 0 0.45em;
+}
+.comment-markdown :is(ul, ol) {
+  padding-left: 1.6em;
+}
+.comment-markdown :is(ul, ol) :is(ul, ol) {
+  margin-block: 0.15em;
+}
+.comment-markdown li + li {
+  margin-top: 0.2em;
+}
+.comment-markdown strong {
+  font-weight: 700;
+}
+.comment-markdown :is(h1, h2, h3, h4, h5, h6),
+.comment-input .markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.65em 0 0.3em;
+  font-size: var(--section-title);
+  line-height: 1.45;
+  color: inherit;
+}
+.comment-markdown :first-child {
+  margin-top: 0;
+}
+.comment-markdown :last-child {
+  margin-bottom: 0;
+}
+.comment-markdown :is(code, kbd) {
+  font: 400 0.92em/1.5 var(--mono);
+  background: #edf0f3;
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+.comment-markdown pre,
+.comment-markdown table {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+.comment-markdown pre {
+  white-space: pre-wrap;
+}
+.comment-markdown img {
+  max-width: 100%;
+  height: auto;
+}
+.comment-markdown table {
+  border-collapse: collapse;
+}
+.comment-markdown :is(td, th) {
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+}
+.comment-markdown tbody tr {
+  background-color: var(--paper);
+}
+.comment-markdown tbody tr:nth-child(even) {
+  background-color: #f8f8f8;
+}
+.comment-markdown a[href] {
+  color: #2a6093;
+}
+
+.comment-markdown a:not([href]),
+.comment-input .markdown a:not([href]) {
+  color: inherit;
+  text-decoration: none;
+  cursor: inherit;
+}
+
+.activity-instruction {
+  margin: 4px 12px 3px;
+  color: #e5e9ef;
+}
+.activity-instruction :is(code, kbd) {
+  background: var(--rail-line);
+}
+.activity-instruction a[href] {
+  color: #a9cff4;
+}
+.activity-instruction table {
+  background-color: var(--paper);
+  color: var(--ink);
+}

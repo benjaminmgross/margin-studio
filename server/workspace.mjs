@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const starter = fileURLToPath(new URL('../starter/Writing with Margin.md', import.meta.url));
+export const recentFileLimit = 50;
 const markdown = /\.(md|markdown|mdown)$/i;
 const readable =
   /\.(md|markdown|mdown|txt|rst|csv|tsv|json|ya?ml|toml|js|jsx|mjs|ts|tsx|py|rs|go|rb|java|css|html)$/i;
@@ -158,6 +159,8 @@ function normalizePersistedPaths(data, dataDir, suppliedDir) {
   data.roots = [...new Set(data.roots.map(migrate))];
   data.files = [...new Set((data.files || []).map(migrate))];
   data.active = migrate(data.active);
+  const history = data.recentFiles ?? [data.active, ...data.files.toReversed()];
+  data.recentFiles = [...new Set(history.filter(Boolean).map(migrate))].slice(0, recentFileLimit);
   data.contexts = Object.fromEntries(
     Object.entries(data.contexts).map(([k, dirs]) => [migrate(k), dirs.map(migrate)]),
   );
@@ -191,6 +194,7 @@ export class Workspace {
       roots: [home],
       files: [],
       active: initial,
+      recentFiles: [initial],
       contexts: {},
       sessions: {},
       contextVersions: {},
@@ -222,10 +226,12 @@ export class Workspace {
       .filter((x) => x.isDirectory() || markdown.test(x.name))
       .map((x) => ({ name: x.name, path: path.join(root, x.name), folder: x.isDirectory() }));
   }
-  file(input, { selected = false } = {}) {
+  file(input, { selected = false, canonical = false } = {}) {
     if (typeof input !== 'string' || !path.isAbsolute(input))
       throw problem('Enter the full path to a Markdown file.');
     const file = fs.realpathSync(input);
+    if (canonical && file !== input)
+      throw problem('This file moved. Use Open file to select its current location.', 409);
     if (!selected && !this.inOpenFolder(file) && !this.data.files.includes(file))
       throw problem('Path is outside the open files and folders.', 403);
     const stat = fs.statSync(file);

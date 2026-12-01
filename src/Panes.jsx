@@ -13,12 +13,15 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  History,
   LoaderCircle,
   PanelLeftClose,
   RefreshCw,
   Terminal,
+  X,
 } from 'lucide-react';
 import { api, base } from './api.js';
+import { CommentMarkdown } from './AgentComment.jsx';
 import { ActivityTrace } from './ActivityTrace.jsx';
 export const states = {
   queued: 'Queued',
@@ -32,7 +35,7 @@ export const states = {
   applied: 'Applied',
 };
 const stamp = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-function Branch({ node, ancestors, active, open, depth, report, refresh }) {
+function Branch({ node, ancestors, active, open, closeFile, depth, report, refresh }) {
   const [expanded, setExpanded] = useState(ancestors),
     [kids, setKids] = useState(null);
   useEffect(() => {
@@ -55,7 +58,7 @@ function Branch({ node, ancestors, active, open, depth, report, refresh }) {
   }, [expanded, node.path, refresh]);
   const Icon = node.folder ? (expanded ? FolderOpen : Folder) : FileText;
   return (
-    <div>
+    <div className="tree-branch">
       <button
         className={
           'tree-row ' + (node.path === active ? 'chosen ' : '') + (depth === 0 ? 'tree-root' : '')
@@ -78,6 +81,16 @@ function Branch({ node, ancestors, active, open, depth, report, refresh }) {
         <Icon size={15} />
         <span>{node.name}</span>
       </button>
+      {!node.folder && (depth === 0 || node.path === active) && (
+        <button
+          className="tree-close"
+          aria-label={'Close ' + node.name}
+          title={'Close ' + node.name}
+          onClick={() => closeFile(node.path)}
+        >
+          <X size={14} />
+        </button>
+      )}
       {expanded && node.folder && (
         <div>
           {kids === null ? (
@@ -90,6 +103,7 @@ function Branch({ node, ancestors, active, open, depth, report, refresh }) {
                 ancestors={active?.startsWith(k.path + '/')}
                 active={active}
                 open={open}
+                closeFile={closeFile}
                 depth={depth + 1}
                 report={report}
                 refresh={refresh}
@@ -139,8 +153,8 @@ function SidebarToggle({ name, sidebar, icon: CompactIcon }) {
     </button>
   );
 }
-export function DrawerSection({ title, count, actions, children }) {
-  const [open, setOpen] = useState(true);
+export function DrawerSection({ title, count, actions, children, initiallyOpen = true }) {
+  const [open, setOpen] = useState(initiallyOpen);
   const id = useId();
   return (
     <section className="drawer-section">
@@ -169,10 +183,13 @@ export function DrawerSection({ title, count, actions, children }) {
 export function Navigator({
   roots,
   files,
+  recentFiles,
   active,
   headings,
   position,
   open,
+  closeFile,
+  reopen,
   jump,
   add,
   report,
@@ -199,6 +216,33 @@ export function Navigator({
         </button>
       </div>
       <div className="nav-scroll">
+        <DrawerSection title="Recent files" count={recentFiles.length} initiallyOpen={false}>
+          {recentFiles.length ? (
+            <ul className="recent-files">
+              {recentFiles.map((file) => (
+                <li key={file}>
+                  <button
+                    aria-label={'Reopen ' + base(file)}
+                    aria-description={file}
+                    aria-current={file === active ? 'page' : undefined}
+                    title={file}
+                    onClick={() => reopen(file)}
+                  >
+                    <History size={15} aria-hidden="true" />
+                    <span>
+                      <strong>{base(file)}</strong>
+                      <small>
+                        <bdi>{file.slice(0, file.lastIndexOf('/')) || '/'}</bdi>
+                      </small>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <small className="tree-hint">Files you open will appear here.</small>
+          )}
+        </DrawerSection>
         <DrawerSection
           title="Files"
           actions={
@@ -229,6 +273,7 @@ export function Navigator({
                 node={{ folder: false, name: base(file), path: file }}
                 active={active}
                 open={open}
+                closeFile={closeFile}
                 depth={0}
                 report={report}
                 refresh={refresh}
@@ -242,6 +287,7 @@ export function Navigator({
                 depth={0}
                 active={active}
                 open={open}
+                closeFile={closeFile}
                 report={report}
                 refresh={refresh}
               />
@@ -362,6 +408,7 @@ export function ActivityRail({ runs, auth, goto, check, close }) {
                 <button
                   className="run-summary"
                   aria-expanded={isOpen}
+                  aria-label={isOpen ? 'Collapse ' + (r.title || 'request') : undefined}
                   onClick={() => setExpanded((v) => ({ ...v, [r.id]: !isOpen }))}
                 >
                   <span className="run-meta">
@@ -374,12 +421,15 @@ export function ActivityRail({ runs, auth, goto, check, close }) {
                       <ChevronDown size={14} />
                     </span>
                   </span>
-                  <strong title={isOpen ? undefined : r.title}>
-                    {isOpen ? r.instruction : r.title || 'Request for the selected note passage'}
-                  </strong>
+                  {!isOpen && (
+                    <strong title={r.title}>
+                      {r.title || 'Request for the selected note passage'}
+                    </strong>
+                  )}
                 </button>
                 {isOpen && (
                   <>
+                    <CommentMarkdown text={r.instruction} className="activity-instruction" />
                     <button className="run-location" title="Go to passage" onClick={() => goto(r)}>
                       <FileText size={12} />
                       <span>{base(r.file)}</span>

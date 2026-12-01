@@ -31,7 +31,7 @@ const inlineHtml = /^<(\/?)(strong|em|del|code|kbd|sub|sup|br)\b[^>]*>$/i;
 
 // Keep visible glyphs in CodeMirror's own text nodes. A click or drag then maps
 // directly to source offsets, even when a formatted phrase occurs more than once.
-export function projectProse(block, previousTrees, trees, inlineWidget) {
+export function projectProse(block, previousTrees, trees, inlineWidget, allowLocalLinks) {
   if (!nativeBlocks.has(block.token.type)) return null;
   const { raw, start, end, token } = block;
   const links = new Map();
@@ -154,7 +154,7 @@ export function projectProse(block, previousTrees, trees, inlineWidget) {
       const external = /^https?:\/\//i.test(t.href);
       const local =
         !/^(?:[a-z]+:|\/\/)/i.test(t.href) && /(?:\.(?:md|markdown)(?:#.*)?$|^#)/i.test(t.href);
-      if (external || local) {
+      if (external || (local && allowLocalLinks)) {
         const attributes = external
           ? { href: t.href, target: '_blank', rel: 'noopener noreferrer' }
           : { href: '#', 'data-note-link': t.href };
